@@ -1,12 +1,11 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import api from '../lib/api';
-import TransactionForm from '../components/TransactionForm';
 import Layout from '../components/Layout';
 import { useCurrency } from '../context/CurrencyContext';
 import { useTheme } from '../context/ThemeContext';
 import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from 'recharts';
-import { Plus, X, AlertCircle } from 'lucide-react';
+import { X, AlertCircle, Bell } from 'lucide-react';
 
 const CHART_COLORS = ['#dc2626', '#ea580c', '#ca8a04', '#65a30d', '#059669', '#0891b2', '#7c3aed', '#c026d3', '#e11d48', '#94a3b8'];
 
@@ -26,8 +25,9 @@ const Dashboard = () => {
     const [summary, setSummary] = useState(defaultSummary);
     const [transactions, setTransactions] = useState([]);
     const [fixedExpenses, setFixedExpenses] = useState([]);
-    const [dismissedAlerts, setDismissedAlerts] = useState(new Set());
-    const [isModalOpen, setIsModalOpen] = useState(false);
+    // No persistir: así la alerta vuelve a mostrarse al recargar, abrir otra pestaña o otro navegador
+    const [dismissedAlerts, setDismissedAlerts] = useState(() => new Set());
+    const [notificationsOpen, setNotificationsOpen] = useState(false);
 
     const fetchData = useCallback(async () => {
         try {
@@ -66,10 +66,14 @@ const Dashboard = () => {
         }
     }, [location.pathname, fetchData]);
 
-    const handleSuccess = () => {
-        setIsModalOpen(false);
-        fetchData();
-    };
+    // Si el navegador restaura la página desde bfcache (p. ej. volver atrás), resetear alertas para volver a verlas
+    useEffect(() => {
+        const handlePageShow = (e) => {
+            if (e.persisted) setDismissedAlerts(new Set());
+        };
+        window.addEventListener('pageshow', handlePageShow);
+        return () => window.removeEventListener('pageshow', handlePageShow);
+    }, []);
 
     const upcomingPayments = useMemo(() => {
         const now = new Date();
@@ -93,6 +97,7 @@ const Dashboard = () => {
             .filter((e) => e.daysUntil >= 0 && e.daysUntil <= DAYS_AHEAD);
     }, [fixedExpenses]);
 
+    // Filtramos por _id del gasto fijo; al ser estado en memoria, en otra pestaña/ventana se verán de nuevo
     const visibleAlerts = useMemo(
         () => upcomingPayments.filter((a) => !dismissedAlerts.has(a._id)),
         [upcomingPayments, dismissedAlerts]
@@ -120,49 +125,82 @@ const Dashboard = () => {
 
     return (
         <Layout>
-            {visibleAlerts.length > 0 && (
-                <div className="mb-6 space-y-2">
-                    {visibleAlerts.map((alert) => (
-                        <div
-                            key={alert._id}
-                            className="flex items-center justify-between gap-3 sm:gap-4 py-3 px-3 sm:px-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50"
-                        >
-                            <div className="flex items-center gap-3 min-w-0">
-                                <AlertCircle className="flex-shrink-0 text-amber-600 dark:text-amber-400" size={20} />
-                                <div className="min-w-0">
-                                    <p className="font-medium text-amber-900 dark:text-amber-100">
-                                        Próximo pago: {alert.name}
-                                    </p>
-                                    <p className="text-sm text-amber-700 dark:text-amber-300">
-                                        {alert.nextDate.toLocaleDateString('es', { day: 'numeric', month: 'short' })}
-                                        {alert.daysUntil === 0 ? ' (hoy)' : alert.daysUntil === 1 ? ' (mañana)' : ` (en ${alert.daysUntil} días)`}
-                                        {' · '}
-                                        {formatMoney(alert.amount)}
-                                    </p>
-                                </div>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => dismissAlert(alert._id)}
-                                className="flex-shrink-0 p-1.5 rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-200/50 dark:hover:bg-amber-800/30 transition"
-                                title="Cerrar (se ocultará hasta actualizar la página)"
-                            >
-                                <X size={18} />
-                            </button>
-                        </div>
-                    ))}
-                </div>
-            )}
             <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4 mb-6">
                 <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white">Panel de Control</h1>
-                <button
-                    type="button"
-                    onClick={() => setIsModalOpen(true)}
-                    className="flex items-center justify-center gap-2 bg-gray-900 dark:bg-zinc-800 text-white px-4 py-2.5 rounded-lg hover:bg-gray-800 dark:hover:bg-zinc-700 transition shadow-lg w-full sm:w-auto"
-                >
-                    <Plus size={20} />
-                    Nuevo Movimiento
-                </button>
+                <div className="relative">
+                    <button
+                        type="button"
+                        onClick={() => setNotificationsOpen((open) => !open)}
+                        className="relative flex items-center justify-center w-10 h-10 rounded-lg bg-gray-100 dark:bg-zinc-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-zinc-700 transition"
+                        title={notificationsOpen ? 'Ocultar notificaciones' : 'Ver notificaciones'}
+                    >
+                        <Bell size={22} />
+                        {visibleAlerts.length > 0 && (
+                            <span className="absolute -top-0.5 -right-0.5 min-w-[1.25rem] h-5 px-1 flex items-center justify-center rounded-full bg-amber-500 text-white text-xs font-semibold">
+                                {visibleAlerts.length}
+                            </span>
+                        )}
+                    </button>
+                    {notificationsOpen && (
+                        <>
+                            <div
+                                className="fixed inset-0 z-40"
+                                aria-hidden
+                                onClick={() => setNotificationsOpen(false)}
+                            />
+                            <div className="absolute right-0 top-full mt-2 z-50 w-full min-w-[320px] max-w-[calc(100vw-2rem)] sm:min-w-[380px] max-h-[70vh] overflow-y-auto rounded-xl border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-xl">
+                                <div className="p-3 border-b border-gray-100 dark:border-zinc-800 flex items-center justify-between sticky top-0 bg-white dark:bg-zinc-900">
+                                    <span className="font-semibold text-gray-900 dark:text-white">Notificaciones</span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setNotificationsOpen(false)}
+                                        className="p-1 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-zinc-800"
+                                        title="Cerrar"
+                                    >
+                                        <X size={18} />
+                                    </button>
+                                </div>
+                                <div className="p-3 space-y-2">
+                                    {visibleAlerts.length === 0 ? (
+                                        <p className="text-sm text-gray-500 dark:text-gray-400 py-4 text-center">
+                                            No hay pagos próximos en los próximos 7 días.
+                                        </p>
+                                    ) : (
+                                        visibleAlerts.map((alert) => (
+                                            <div
+                                                key={alert._id}
+                                                className="flex items-center justify-between gap-3 py-3 px-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50"
+                                            >
+                                                <div className="flex items-center gap-3 min-w-0">
+                                                    <AlertCircle className="flex-shrink-0 text-amber-600 dark:text-amber-400" size={20} />
+                                                    <div className="min-w-0">
+                                                        <p className="font-medium text-amber-900 dark:text-amber-100 text-sm">
+                                                            Próximo pago: {alert.name}
+                                                        </p>
+                                                        <p className="text-xs text-amber-700 dark:text-amber-300">
+                                                            {alert.nextDate.toLocaleDateString('es', { day: 'numeric', month: 'short' })}
+                                                            {alert.daysUntil === 0 ? ' (hoy)' : alert.daysUntil === 1 ? ' (mañana)' : ` (en ${alert.daysUntil} días)`}
+                                                            {' · '}
+                                                            {formatMoney(alert.amount)}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => dismissAlert(alert._id)}
+                                                    className="flex-shrink-0 p-1.5 rounded-lg text-amber-600 dark:text-amber-400 hover:bg-amber-200/50 dark:hover:bg-amber-800/30 transition"
+                                                    title="Cerrar (volverás a verla al recargar o en otra pestaña)"
+                                                >
+                                                    <X size={16} />
+                                                </button>
+                                            </div>
+                                        ))
+                                    )}
+                                </div>
+                            </div>
+                        </>
+                    )}
+                </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
@@ -257,14 +295,6 @@ const Dashboard = () => {
                 </div>
             </div>
 
-            {/* Modal Overlay */}
-            {isModalOpen && (
-                <div className="fixed inset-0 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4 z-50 backdrop-blur-sm">
-                    <div className="w-full sm:max-w-md sm:my-4 max-h-[90vh] overflow-y-auto bg-white dark:bg-zinc-900 rounded-t-xl sm:rounded-xl shadow-xl">
-                        <TransactionForm onSuccess={handleSuccess} onCancel={() => setIsModalOpen(false)} />
-                    </div>
-                </div>
-            )}
         </Layout>
     );
 };
