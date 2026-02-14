@@ -1,0 +1,19 @@
+# Resumen interno (no subir al repo)
+PROJECT.md
+
+# Dependencies
+node_modules
+
+# Server env (datos sensibles)
+server/.env
+
+# Build / logs
+dist
+dist-ssr
+*.log
+*.local
+
+# OS / editor
+.DS_Store
+.idea
+.vscode
